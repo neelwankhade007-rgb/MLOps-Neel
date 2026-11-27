@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "qualification": "qualified",
+  "measurements": "observed-phase3-5rps/",
+  "title": "Qualified Minikube comparison: Observed Adaptive",
+  "setup": "k6 at 5 requests/s through the direct authenticated backend Service. One qualified repetition per strategy, with 30 s warm-up, 60 s measurement and 20 s cooldown.",
+  "findings": "All four strategies completed 300 of 300 measured arrivals with zero errors and achieved 5.00 successful requests/s at the offered load. P95 was 19.035 ms for Native Kubernetes, 36.607 ms for Round Robin, 32.924 ms for Weighted Round Robin and 39.026 ms for Observed Adaptive.",
+  "limitations": "One repetition at one load provides no between-run standard deviation or capacity estimate. The CPU trace covers one Native trial. Higher loads, contention and burst did not qualify. This comparison predates the final serving-lifecycle rollout and excludes Original Adaptive and Phase 2 results.",
+  "tables": [
+    {
+      "number": 3,
+      "title": "Latency, throughput and errors",
+      "labels": [
+        "P50 (ms)",
+        "P95 (ms)",
+        "P99 (ms)",
+        "Success (req/s)",
+        "Errors (%)"
+      ]
+    },
+    {
+      "number": 4,
+      "title": "CPU and memory utilization",
+      "labels": [
+        "Inference CPU (% of limit)",
+        "Inference memory (MB)",
+        "Gateway CPU (% of limit)"
+      ]
+    },
+    {
+      "number": 5,
+      "title": "Successful request share",
+      "labels": [
+        "Replica 1 (%)",
+        "Replica 2 (%)",
+        "Replica 3 (%)"
+      ]
+    },
+    {
+      "number": 6,
+      "title": "Adaptive gateway overhead and telemetry",
+      "labels": [
+        "Processing (ms)",
+        "Cache access (ms)",
+        "Scoring (ms)",
+        "CPU vs RR (pp)",
+        "CPU vs RR (%)",
+        "Refresh interval (ms)"
+      ]
+    }
+  ],
+  "figures": [
+    "P95 latency by strategy",
+    "Successful throughput by strategy",
+    "Inference CPU over time, qualified Native trial",
+    "Successful request share by strategy and replica"
+  ]
+}

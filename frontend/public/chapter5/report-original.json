@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "qualification": "qualified",
+  "measurements": "",
+  "title": "Historical baseline: Original Adaptive",
+  "setup": "k6 on Minikube at 5 requests/s through the direct authenticated backend Service. Two qualified repetitions per strategy. Each trial used 30 s warm-up, 60 s measurement and 20 s cooldown.",
+  "findings": "All four strategies achieved 5.00 successful requests/s with zero measured errors. Mean P95 ranged from 21.51 ms for Native Kubernetes to 38.95 ms for Original Adaptive.",
+  "limitations": "The comparison covers one offered load, one environment and two repetitions per strategy. The CPU trace shows one Native trial. These results apply to Original Adaptive only.",
+  "tables": [
+    {
+      "number": 3,
+      "title": "Latency, throughput and errors",
+      "labels": [
+        "P50 (ms)",
+        "P95 (ms)",
+        "P99 (ms)",
+        "Success (req/s)",
+        "Errors (%)"
+      ]
+    },
+    {
+      "number": 4,
+      "title": "CPU and memory utilization",
+      "labels": [
+        "Inference CPU (% of limit)",
+        "Inference memory (MB)",
+        "Gateway CPU (% of limit)"
+      ]
+    },
+    {
+      "number": 5,
+      "title": "Successful request share",
+      "labels": [
+        "Replica 1 (%)",
+        "Replica 2 (%)",
+        "Replica 3 (%)"
+      ]
+    },
+    {
+      "number": 6,
+      "title": "Adaptive gateway overhead and telemetry",
+      "labels": [
+        "Processing (ms)",
+        "Cache access (ms)",
+        "Scoring (ms)",
+        "CPU vs RR (pp)",
+        "CPU vs RR (%)",
+        "Refresh interval (ms)"
+      ]
+    }
+  ],
+  "figures": [
+    "P95 latency by strategy",
+    "Successful throughput by strategy",
+    "Inference CPU over time, first qualified Native trial",
+    "Successful request share by strategy and replica"
+  ]
+}
