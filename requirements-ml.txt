@@ -1,6 +1,12 @@
 # Optional / Heavyweight ML dependencies for local training and MLflow integration
 boto3
 mlflow==2.10.2
-scikit-learn
-xgboost
-pandas
+scikit-learn==1.9.1
+xgboost==3.2.0
+pandas==2.3.3
+cloudpickle==3.1.2
+PyYAML==6.0.3
+numpy==1.26.4
+scipy==1.17.1
+packaging==23.2
+joblib==1.6.0

@@ -19,6 +19,7 @@ K8S_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 K8S_API_URL = "https://kubernetes.default.svc"
 HEADLESS_DNS = "inference-service-headless.mlops.svc.cluster.local"
 CLUSTERIP_HOST = "inference-service"
+TITANIC_SAMPLE_RUN = "b0ca6d39e884422fa6fdb3471a2c1349"
 
 # Dynamic replica palette for UI display (supports any number of replicas)
 PALETTE = [
@@ -301,6 +302,8 @@ class TelemetryAggregator:
 
         # Sort replicas deterministically by replica_id
         raw_stats.sort(key=lambda x: str(x.get("replica_id", "")))
+        ready_runs = {stat["run_id"] for stat in raw_stats if stat.get("is_ready") and stat.get("run_id")}
+        observed_run = next(iter(ready_runs)) if len(ready_runs) == 1 else None
 
         # 2. Process each replica
         total_requests = 0
@@ -378,6 +381,7 @@ class TelemetryAggregator:
                 "index": idx + 1,
                 "name": meta["name"],
                 "replica_id": rep_id,
+                "model_run_id": stat.get("run_id"),
                 "endpoint_ip": stat.get("endpoint_ip"),
                 "color": meta["color"],
                 "badge_class": meta["badge_class"],
@@ -562,7 +566,8 @@ class TelemetryAggregator:
                 "active_policy_desc": gw_status["strategy_desc"],
                 "gateway_active": is_gw,
                 "gateway_url": gw_status["gateway_url"],
-                "model_name": "titanic-classifier:b0ca6d39",
+                "model_name": observed_run or "Unavailable",
+                "model_run_id": observed_run,
                 "namespace": "mlops",
                 "cluster_name": "Minikube Local Cluster (v1.37)",
                 "last_sync_utc": datetime.utcnow().strftime("%H:%M:%S UTC")
@@ -619,7 +624,7 @@ class TelemetryAggregator:
             t_start_iso = datetime.utcnow().strftime("%H:%M:%S.%f")[:-3]
             used_url = primary_url
             try:
-                headers = {"Content-Type": "application/json"}
+                headers = {"Content-Type": "application/json", "X-Model-Run-ID": TITANIC_SAMPLE_RUN}
                 if strategy != STRATEGY_NATIVE:
                     headers["X-Routing-Strategy"] = strategy
                 headers["X-Traffic-Type"] = traffic_type
@@ -637,7 +642,7 @@ class TelemetryAggregator:
                     req_fb = urllib.request.Request(
                         fallback_url,
                         data=data_bytes,
-                        headers={"Content-Type": "application/json"}
+                        headers={"Content-Type": "application/json", "X-Model-Run-ID": TITANIC_SAMPLE_RUN}
                     )
                     resp_ctx = urllib.request.urlopen(req_fb, timeout=3.0)
 
@@ -645,6 +650,8 @@ class TelemetryAggregator:
                     elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
                     t_end_iso = datetime.utcnow().strftime("%H:%M:%S.%f")[:-3]
                     body = json.loads(resp.read().decode())
+                    if body.get("model_run_id") != TITANIC_SAMPLE_RUN:
+                        raise ValueError("Unexpected model run for sample traffic")
                     gw_meta = body.get("gateway_meta", {})
                     rep_id = body.get("replica_id") or gw_meta.get("selected_replica", "unknown")
                     gw_lat = gw_meta.get("gateway_latency_ms")

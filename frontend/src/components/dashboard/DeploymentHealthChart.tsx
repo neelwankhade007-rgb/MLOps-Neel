@@ -15,7 +15,7 @@ export interface DeploymentHealthChartProps {
   loading?: boolean;
 }
 
-const defaultColors = ['#10b981', '#f59e0b', '#ef4444', '#6366f1'];
+const defaultColors = ['#10b981', '#f59e0b', '#ef4444', 'var(--status-info)'];
 
 export const DeploymentHealthChart: React.FC<DeploymentHealthChartProps> = ({
   data,
@@ -67,10 +67,10 @@ export const DeploymentHealthChart: React.FC<DeploymentHealthChartProps> = ({
               </Pie>
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#1e293b',
-                  borderColor: '#334155',
+                  backgroundColor: 'var(--surface-card)',
+                  borderColor: 'var(--surface-border)',
                   borderRadius: '0.75rem',
-                  color: '#ffffff',
+                  color: 'var(--text-primary)',
                   fontSize: '12px',
                 }}
               />
@@ -78,7 +78,7 @@ export const DeploymentHealthChart: React.FC<DeploymentHealthChartProps> = ({
                 verticalAlign="bottom"
                 height={32}
                 iconType="circle"
-                wrapperStyle={{ fontSize: '12px', color: '#64748b' }}
+                wrapperStyle={{ fontSize: '12px', color: 'var(--text-secondary)' }}
               />
             </PieChart>
           </ResponsiveContainer>

@@ -206,7 +206,7 @@ export const ConfigurableWeightsPanel: React.FC<ConfigurableWeightsPanelProps> =
 
   return (
     <>
-      {/* ================= COLUMN 2: WEIGHTED ROUND ROBIN CONFIG ================= */}
+      {activeStrategy === 'weighted_round_robin' &&
       <div className="rounded-2xl border border-slate-200/80 dark:border-neutral-800 bg-white dark:bg-[#151515] p-5 shadow-xs flex flex-col justify-between">
         <div>
           {/* Card Header */}
@@ -332,7 +332,8 @@ export const ConfigurableWeightsPanel: React.FC<ConfigurableWeightsPanelProps> =
         </div>
       </div>
 
-      {/* ================= COLUMN 3: ADAPTIVE MULTI-OBJECTIVE WEIGHTS ================= */}
+      }
+      {activeStrategy === 'adaptive' &&
       <div className="rounded-2xl border border-slate-200/80 dark:border-neutral-800 bg-white dark:bg-[#151515] p-5 shadow-xs flex flex-col justify-between">
         <div>
           {/* Card Header */}
@@ -478,6 +479,7 @@ export const ConfigurableWeightsPanel: React.FC<ConfigurableWeightsPanelProps> =
           </button>
         </div>
       </div>
+      }
     </>
   );
 };

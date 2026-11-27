@@ -123,3 +123,11 @@ class DeploymentCreate(BaseModel):
 class PredictionRequest(BaseModel):
     features: Dict[str, Any]
 
+class ServingPool(Base):
+    __tablename__ = "serving_pool"
+    id = Column(Integer, primary_key=True)
+    active_run = Column(String, nullable=False)
+    target_run = Column(String)
+    phase = Column(String, nullable=False)
+    ready_replicas = Column(Integer, nullable=False, default=0)
+    message = Column(String)

@@ -27,7 +27,7 @@ import ConfigurableWeightsPanel from '../components/monitoring/ConfigurableWeigh
 // Build a softly smoothed SVG line from observed samples.
 function generateSparkline(data: number[], width = 100, height = 24, pad = 2): string {
   if (!data || data.length === 0) {
-    return `M 0,${height - pad} L ${width},${height - pad}`;
+    return "";
   }
   const max = Math.max(0.1, ...data);
   const step = width / Math.max(1, data.length - 1);
@@ -55,12 +55,12 @@ function generateSparkline(data: number[], width = 100, height = 24, pad = 2): s
 // Helper: Generate closed area sparkline path
 function generateSparklineArea(data: number[], width = 100, height = 24, pad = 2): string {
   const line = generateSparkline(data, width, height, pad);
-  return `${line} L ${width},${height} L 0,${height} Z`;
+  return line ? `${line} L ${width},${height} L 0,${height} Z` : "";
 }
 
 // Helper: Generate multi-point chart path
 function generateChartPath(
-  values: number[],
+  values: (number | null)[],
   width = 500,
   height = 180,
   paddingLeft = 40,
@@ -70,30 +70,17 @@ function generateChartPath(
   maxY = 120
 ): string {
   if (!values || values.length === 0) {
-    return `M ${paddingLeft},${height - paddingBottom} L ${width - paddingRight},${height - paddingBottom}`;
+    return "";
   }
   const chartW = width - paddingLeft - paddingRight;
   const chartH = height - paddingTop - paddingBottom;
   const step = chartW / Math.max(1, values.length - 1);
-  const points = values.map((value, index) => ({
-    x: paddingLeft + index * step,
-    y: height - paddingBottom - Math.min(1, Math.max(0, value / maxY)) * chartH,
-  }));
-  if (points.length === 1) return `M ${points[0].x.toFixed(1)},${points[0].y.toFixed(1)}`;
-
-  let path = `M ${points[0].x.toFixed(1)},${points[0].y.toFixed(1)}`;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const previous = points[Math.max(0, index - 1)];
-    const current = points[index];
-    const next = points[index + 1];
-    const afterNext = points[Math.min(points.length - 1, index + 2)];
-    const control1X = current.x + (next.x - previous.x) / 6;
-    const control1Y = current.y + (next.y - previous.y) / 6;
-    const control2X = next.x - (afterNext.x - current.x) / 6;
-    const control2Y = next.y - (afterNext.y - current.y) / 6;
-    path += ` C ${control1X.toFixed(1)},${control1Y.toFixed(1)} ${control2X.toFixed(1)},${control2Y.toFixed(1)} ${next.x.toFixed(1)},${next.y.toFixed(1)}`;
-  }
-  return path;
+  return values.map((value, index) => {
+    if (value == null) return '';
+    const x = paddingLeft + index * step;
+    const y = height - paddingBottom - Math.min(1, Math.max(0, value / maxY)) * chartH;
+    return `${index && values[index - 1] != null ? 'L' : 'M'} ${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
 }
 
 const EMPTY_REPLICAS: ReplicaTelemetry[] = [];
@@ -339,25 +326,27 @@ export const InferenceMonitoringPage: React.FC = () => {
     total_errors: 0,
     active_requests: 0,
     gateway_decision_ms: null,
-    gateway_decision_desc: 'N/A (In-kernel L4 iptables routing, <0.1ms overhead)',
+    gateway_decision_desc: '',
     active_policy: 'Native Kubernetes Service',
     active_policy_desc: 'L4 iptables round-robin without worker queue awareness',
     gateway_active: false,
     gateway_url: null,
-    model_name: 'titanic-classifier:b0ca6d39',
+    model_name: '',
     namespace: 'mlops',
-    cluster_name: 'Minikube Local Cluster (v1.37)',
+    cluster_name: '',
     last_sync_utc: lastUpdated
   };
 
   const isGatewayActive = activeStrategy !== 'native';
   const isWeightedRoundRobin = activeStrategy === 'weighted_round_robin';
   const isAdaptiveRouting = activeStrategy === 'adaptive';
+  const showStrategyPanel = isWeightedRoundRobin || isAdaptiveRouting;
   const activeStrategyTitle = isWeightedRoundRobin
     ? 'Weighted Round Robin'
     : isAdaptiveRouting ? 'Adaptive Dynamic Routing'
     : activeStrategy === 'round_robin' ? 'Round Robin' : 'Native Kubernetes Service';
-  const replicas: ReplicaTelemetry[] = telemetry?.replicas || EMPTY_REPLICAS;
+  const replicas: ReplicaTelemetry[] = (telemetry?.summary.total_requests ? telemetry.replicas : undefined) || telemetry?.replicas.map(rep => ({ ...rep, traffic_share_pct: 0 })) || EMPTY_REPLICAS;
+  const hasReplicaSamples = replicas.some(rep => rep.reachable);
   const telemetryEvents: RecentEvent[] = telemetry?.recent_events || EMPTY_EVENTS;
 
   // Merge recent events from telemetry with local dispatched results for Gantt and table
@@ -418,13 +407,15 @@ export const InferenceMonitoringPage: React.FC = () => {
 
 
   // Extract real history series for sparklines & charts
-  const historyThroughput = telemetry?.history?.throughput_trend?.map(t => t.rps) || [];
+  const historyThroughput = hasReplicaSamples ? telemetry?.history?.throughput_trend?.map(t => t.rps) || [] : [];
   const historyErrors = telemetry?.history?.throughput_trend?.map(t => t.errors) || [];
-  const historyLatencyP50 = telemetry?.history?.latency_trend?.map(t => t.p50) || [];
-  const historyLatencyP95 = telemetry?.history?.latency_trend?.map(t => t.p95) || [];
-  const historyLatencyP99 = telemetry?.history?.latency_trend?.map(t => t.p99) || [];
+  const historyLatencyP50 = telemetry?.history?.latency_trend?.map(t => t.p50 > 0 ? t.p50 : null) || [];
+  const historyLatencyP95 = telemetry?.history?.latency_trend?.map(t => t.p95 > 0 ? t.p95 : null) || [];
+  const historyLatencyP99 = telemetry?.history?.latency_trend?.map(t => t.p99 > 0 ? t.p99 : null) || [];
 
   // Check if active traffic is genuinely observed
+  const rateMax = Math.max(20, Math.ceil(Math.max(0, ...historyThroughput) / 20) * 20);
+  const latencyMax = Math.max(100, Math.ceil(Math.max(0, ...[...historyLatencyP99, ...historyLatencyP95, ...historyLatencyP50].map(value => value ?? 0)) / 100) * 100);
   const hasActiveTraffic = summary.throughput_rps > 0;
 
   return (
@@ -500,15 +491,15 @@ export const InferenceMonitoringPage: React.FC = () => {
             </select>
           </div>
 
-          <button
+          {(isWeightedRoundRobin || isAdaptiveRouting) && <button
             onClick={() => {
-              document.getElementById('objective-tuning-panel')?.scrollIntoView({ behavior: 'smooth' });
+              document.getElementById('objective-tuning-panel')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
             }}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-medium shadow-sm transition-colors"
           >
             <Sliders size={15} className="text-slate-400" />
-            <span>Configure weights</span>
-          </button>
+            <span>{isWeightedRoundRobin ? 'Configure WRR weights' : 'Configure Adaptive weights'}</span>
+          </button>}
 
           <button
             onClick={handleExportJson}
@@ -531,7 +522,7 @@ export const InferenceMonitoringPage: React.FC = () => {
             <div className="my-2">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-semibold tracking-tight text-slate-900 dark:text-neutral-100 font-mono">
-                  {summary.throughput_rps.toFixed(1)}
+                  {hasReplicaSamples ? summary.throughput_rps.toFixed(1) : "—"}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-neutral-400 font-mono">req/s</span>
               </div>
@@ -547,9 +538,9 @@ export const InferenceMonitoringPage: React.FC = () => {
             {/* Real Dynamic Sparkline */}
             <div className="w-full h-7 pt-1">
               <svg className="w-full h-full" fill="none" preserveAspectRatio="none" viewBox="0 0 100 24" aria-label="Throughput trend">
-                <defs><linearGradient id="throughput-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#5DBEAA" stopOpacity="0.2" /><stop offset="100%" stopColor="#5DBEAA" stopOpacity="0" /></linearGradient></defs>
+                <defs><linearGradient id="throughput-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--status-success)" stopOpacity="0.2" /><stop offset="100%" stopColor="var(--status-success)" stopOpacity="0" /></linearGradient></defs>
                 <path d={generateSparklineArea(historyThroughput, 100, 24)} fill="url(#throughput-fill)" />
-                <path d={generateSparkline(historyThroughput, 100, 24)} fill="none" stroke="#52A995" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+                <path d={generateSparkline(historyThroughput, 100, 24)} fill="none" stroke="var(--status-success)" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
               </svg>
             </div>
           </div>
@@ -581,9 +572,9 @@ export const InferenceMonitoringPage: React.FC = () => {
             {/* Real Dynamic Latency Sparkline */}
             <div className="w-full h-7 pt-1">
               <svg className="w-full h-full" fill="none" preserveAspectRatio="none" viewBox="0 0 100 24" aria-label="P95 latency trend">
-                <defs><linearGradient id="latency-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#818cf8" stopOpacity="0.2" /><stop offset="100%" stopColor="#818cf8" stopOpacity="0" /></linearGradient></defs>
-                <path d={generateSparklineArea(historyLatencyP95, 100, 24)} fill="url(#latency-fill)" />
-                <path d={generateSparkline(historyLatencyP95, 100, 24)} fill="none" stroke="#4f46e5" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+                <defs><linearGradient id="latency-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--status-info)" stopOpacity="0.2" /><stop offset="100%" stopColor="var(--status-info)" stopOpacity="0" /></linearGradient></defs>
+                <path d={generateSparklineArea(historyLatencyP95.filter(value => value != null), 100, 24)} fill="url(#latency-fill)" />
+                <path d={generateSparkline(historyLatencyP95.filter(value => value != null), 100, 24)} fill="none" stroke="var(--status-info)" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
               </svg>
             </div>
           </div>
@@ -597,7 +588,7 @@ export const InferenceMonitoringPage: React.FC = () => {
             <div className="my-2">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-semibold tracking-tight text-slate-900 dark:text-neutral-100 font-mono">
-                  {summary.error_rate_pct.toFixed(2)}%
+                  {summary.total_requests ? `${summary.error_rate_pct.toFixed(2)}%` : "—"}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 mt-1 text-xs">
@@ -606,7 +597,7 @@ export const InferenceMonitoringPage: React.FC = () => {
                     ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
                     : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800'
                 }`}>
-                  {summary.total_errors === 0 ? 'HEALTHY' : 'WARNING'}
+                  {!summary.total_requests ? 'NO REQUESTS' : summary.total_errors === 0 ? 'NO ERRORS' : 'ERRORS OBSERVED'}
                 </span>
                 <span className="text-slate-500 dark:text-neutral-400 font-mono text-[11px]">
                   {summary.total_errors} err / {summary.total_requests} req
@@ -616,9 +607,9 @@ export const InferenceMonitoringPage: React.FC = () => {
             {/* Real Error Sparkline */}
             <div className="w-full h-7 pt-1">
               <svg className="w-full h-full" fill="none" preserveAspectRatio="none" viewBox="0 0 100 24" aria-label="Error rate trend">
-                <defs><linearGradient id="error-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={summary.total_errors > 0 ? '#E99A9A' : '#72BEAA'} stopOpacity="0.18" /><stop offset="100%" stopColor={summary.total_errors > 0 ? '#E99A9A' : '#72BEAA'} stopOpacity="0" /></linearGradient></defs>
+                <defs><linearGradient id="error-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={summary.total_errors > 0 ? 'var(--status-danger)' : 'var(--status-success)'} stopOpacity="0.18" /><stop offset="100%" stopColor={summary.total_errors > 0 ? 'var(--status-danger)' : 'var(--status-success)'} stopOpacity="0" /></linearGradient></defs>
                 <path d={generateSparklineArea(historyErrors, 100, 24)} fill="url(#error-fill)" />
-                <path d={generateSparkline(historyErrors, 100, 24)} fill="none" stroke={summary.total_errors > 0 ? '#D98787' : '#62AA97'} strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
+                <path d={generateSparkline(historyErrors, 100, 24)} fill="none" stroke={summary.total_errors > 0 ? 'var(--status-danger)' : 'var(--status-success)'} strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" />
               </svg>
             </div>
           </div>
@@ -632,46 +623,37 @@ export const InferenceMonitoringPage: React.FC = () => {
             <div className="my-2">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-semibold tracking-tight text-slate-900 dark:text-neutral-100 font-mono">
-                  {summary.healthy_replicas} / {summary.total_replicas || 3}
+                  {telemetry ? `${summary.healthy_replicas} / ${summary.total_replicas}` : "—"}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-500 dark:text-neutral-400">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-                <span>All 3 Pods Ready & Scraped</span>
+                <span className={`h-2 w-2 rounded-full shrink-0 ${summary.healthy_replicas ? "bg-emerald-500" : "bg-slate-400"}`} />
+                <span>{telemetry ? "Ready / discovered" : "Replica telemetry unavailable"}</span>
               </div>
             </div>
-            {/* Proportional Load Bar */}
             <div className="w-full pt-1">
-              <div className="w-full bg-slate-100 dark:bg-neutral-800 h-2 rounded-full flex overflow-hidden">
-                {replicas.map((rep) => (
-                  <div
-                    key={rep.name}
-                    style={{
-                      width: `${rep.traffic_share_pct || 0}%`,
-                      backgroundColor: rep.color
-                    }}
-                    title={`${rep.name}: ${rep.traffic_share_pct}%`}
-                  />
-                ))}
-              </div>
-              <div className="flex justify-between items-center text-[10px] text-slate-500 dark:text-neutral-400 font-mono mt-1">
-                <span>Pod 1 (50%)</span>
-                <span>Pod 2 (30%)</span>
-                <span>Pod 3 (20%)</span>
-              </div>
+              {summary.total_requests > 0 ? <>
+                <div className="flex h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-neutral-800">
+                  {replicas.map(rep => <div key={rep.name} style={{ width: `${rep.traffic_share_pct}%`, backgroundColor: rep.color }} />)}
+                </div>
+                <p className="mt-1 text-[10px] text-slate-500">Observed share of replica requests since pod start</p>
+                <div className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-slate-600">
+                  {replicas.filter(rep => rep.reachable).map(rep => <span key={rep.name}>{rep.name}: {rep.traffic_share_pct}%</span>)}
+                </div>
+              </> : <p className="text-xs text-slate-500">No observed request distribution.</p>}
             </div>
           </div>
 
-          {/* KPI 5: Gateway Dispatch Overhead */}
+          {/* KPI 5: Gateway readiness probe */}
           <div className="group flex min-h-[160px] flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-neutral-800 bg-white dark:bg-[#151515] p-4.5 shadow-xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center justify-between text-slate-500 dark:text-neutral-400">
-              <span className="text-xs font-semibold">Gateway dispatch</span>
+              <span className="text-xs font-semibold">Gateway readiness probe</span>
               <Cpu size={16} className="text-slate-400 dark:text-neutral-500" />
             </div>
             <div className="my-2">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-semibold tracking-tight text-slate-900 dark:text-neutral-100 font-mono">
-                  {summary.gateway_decision_ms != null ? `${summary.gateway_decision_ms} ms` : (isGatewayActive ? '<1 ms' : 'N/A')}
+                  {summary.gateway_decision_ms != null ? `${summary.gateway_decision_ms} ms` : '—'}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-neutral-400 font-mono">
                   {isGatewayActive ? 'L7 Gateway' : 'L4 iptables'}
@@ -679,11 +661,11 @@ export const InferenceMonitoringPage: React.FC = () => {
               </div>
               <div className="flex items-center gap-1 mt-1 text-xs text-slate-500 dark:text-neutral-400">
                 <span className={isGatewayActive ? "text-emerald-600 dark:text-emerald-400 font-semibold" : "text-indigo-600 dark:text-indigo-400 font-semibold"}>
-                  {isGatewayActive ? `${activeStrategyTitle} Proxy` : 'Zero-Hop Gateway'}
+                  {isGatewayActive ? `${activeStrategyTitle} Proxy` : 'Native Service'}
                 </span>
                 <span>·</span>
                 <span className="font-mono text-[10px]">
-                  {summary.gateway_decision_desc || (isGatewayActive ? `${activeStrategyTitle} Dispatch` : '<0.1ms overhead')}
+                  {!isGatewayActive ? 'Gateway bypassed' : summary.gateway_decision_ms == null ? 'Probe unavailable' : 'Backend round trip to /ready'}
                 </span>
               </div>
             </div>
@@ -701,7 +683,7 @@ export const InferenceMonitoringPage: React.FC = () => {
         </div>
 
         {/* ==================== SECTION 2: 3-COLUMN BALANCING & TUNING MATRIX ==================== */}
-        <div id="objective-tuning-panel" className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div id="objective-tuning-panel" className="routing-layout items-start" data-configured={showStrategyPanel}>
           {/* Strategy Selection (Column 1) */}
           <div className="rounded-2xl border border-slate-200/80 dark:border-neutral-800 bg-white dark:bg-[#151515] p-5 shadow-xs flex flex-col justify-between">
             <div>
@@ -716,12 +698,12 @@ export const InferenceMonitoringPage: React.FC = () => {
                   </div>
                 </div>
                 <span className="text-[10px] font-mono uppercase bg-slate-100 dark:bg-neutral-800 text-slate-600 dark:text-neutral-400 px-2 py-0.5 rounded font-semibold border border-slate-200 dark:border-neutral-700 shrink-0">
-                  K8S INGRESS
+                  BACKEND ROUTING
                 </span>
               </div>
 
               {/* Strategy Options Radio Grid */}
-              <div className="space-y-2">
+              <div className={`grid gap-2 ${showStrategyPanel ? "sm:grid-cols-2 xl:grid-cols-1" : "sm:grid-cols-2"}`}>
                 {/* 1. Round Robin Gateway */}
                 <label className={`flex items-start gap-2.5 p-2.5 rounded-xl cursor-pointer border transition-all ${
                   activeStrategy === 'round_robin'
@@ -867,14 +849,16 @@ export const InferenceMonitoringPage: React.FC = () => {
           </div>
 
           {/* Configurable Live Weights & Adaptive Objective Tuning (Columns 2 & 3) */}
-          <ConfigurableWeightsPanel
+          <div className="routing-panel min-w-0">
+          {showStrategyPanel && <div key={activeStrategy} className="routing-panel-enter"><ConfigurableWeightsPanel
             replicas={replicas}
             activeStrategy={activeStrategy}
             confirmedWrrWeights={wrrWeights}
             confirmedAdaptiveWeights={{ lat: weightLat, req: weightReq, cpu: weightCpu, err: weightErr }}
             onSaveWrrWeights={handleSaveWrrWeights}
             onSaveAdaptiveWeights={handleSaveAdaptiveWeights}
-          />
+          /></div>}
+          </div>
         </div>
 
         <section aria-label="Locust load generation" className="w-full">
@@ -895,7 +879,7 @@ export const InferenceMonitoringPage: React.FC = () => {
           activePackets={activePackets}
           recentlyHitPod={recentlyHitPod}
           onSelectReplica={(r) => setSelectedReplicaModal(r)}
-          throughputRps={summary.throughput_rps}
+          throughputRps={hasReplicaSamples ? summary.throughput_rps : null}
           isGeneratingTraffic={isGeneratingTraffic}
         />
 
@@ -912,7 +896,7 @@ export const InferenceMonitoringPage: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded font-semibold">
-                    ● {summary.healthy_replicas} Pods In Quorum
+                    ● {summary.healthy_replicas} Ready replicas
                   </span>
                 </div>
               </div>
@@ -933,7 +917,6 @@ export const InferenceMonitoringPage: React.FC = () => {
                         <span className="block">GATEWAY SCORE</span>
                         <span className="text-[9px] font-normal text-slate-400">latest decision · lower is better</span>
                       </th>
-                      <th className="py-2.5 px-3">PREVIEW SCORE</th>
                       <th className="py-2.5 px-3 text-right">Action</th>
                     </tr>
                   </thead>
@@ -954,7 +937,7 @@ export const InferenceMonitoringPage: React.FC = () => {
                             </div>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-slate-600">{rep.pod_ip}</td>
+                        <td className="py-2.5 px-3 text-slate-600">{rep.reachable ? rep.pod_ip : '—'}</td>
                         <td className="py-2.5 px-3">
                           <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
                             rep.is_ready ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
@@ -963,8 +946,8 @@ export const InferenceMonitoringPage: React.FC = () => {
                             {rep.status}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3 font-semibold text-slate-900">{rep.requests_served} req</td>
-                        <td className="py-2.5 px-3 text-slate-700">{rep.active_requests}</td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">{rep.reachable ? `${rep.requests_served} req` : '—'}</td>
+                        <td className="py-2.5 px-3 text-slate-700">{rep.reachable ? rep.active_requests : '—'}</td>
                         <td className="py-2.5 px-3 font-semibold" style={{ color: rep.color }}>
                           {rep.p95_latency_ms != null ? `${rep.p95_latency_ms} ms` : (rep.requests_served < 5 ? `n=${rep.requests_served}` : 'N/A')}
                         </td>
@@ -985,11 +968,6 @@ export const InferenceMonitoringPage: React.FC = () => {
                             </span>
                           ) : '—'}
                         </td>
-                        <td className="py-2.5 px-3 font-bold text-slate-800">
-                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                            {rep.score.toFixed(3)}
-                          </span>
-                        </td>
                         <td className="py-2.5 px-3 text-right">
                           <button
                             onClick={() => setSelectedReplicaModal(rep)}
@@ -1008,7 +986,7 @@ export const InferenceMonitoringPage: React.FC = () => {
 
             <div className="mt-4 pt-3 border-t border-slate-100 dark:border-neutral-800 flex items-center justify-between text-xs text-slate-500 dark:text-neutral-400">
               <span>Showing 3 replica workers with independent Prometheus scrapers and warm caches.</span>
-              <span className="font-mono text-indigo-600 dark:text-indigo-400 font-medium">HPA Scale Target: 3 Min / 10 Max</span>
+              <span className="font-mono text-indigo-600 dark:text-indigo-400 font-medium">Inference Deployment</span>
             </div>
           </div>
 
@@ -1047,22 +1025,22 @@ export const InferenceMonitoringPage: React.FC = () => {
             <div className="relative w-full h-52 pt-2">
               <svg className="w-full h-full" fill="none" viewBox="0 0 500 180">
                 {/* Horizontal Grid */}
-                <line stroke="#E9EEF5" strokeDasharray="3 3" x1="40" x2="480" y1="20" y2="20" />
-                <line stroke="#E9EEF5" strokeDasharray="3 3" x1="40" x2="480" y1="60" y2="60" />
-                <line stroke="#E9EEF5" strokeDasharray="3 3" x1="40" x2="480" y1="100" y2="100" />
-                <line stroke="#E9EEF5" strokeDasharray="3 3" x1="40" x2="480" y1="140" y2="140" />
+                <line stroke="var(--surface-border)" strokeDasharray="3 3" x1="40" x2="480" y1="20" y2="20" />
+                <line stroke="var(--surface-border)" strokeDasharray="3 3" x1="40" x2="480" y1="60" y2="60" />
+                <line stroke="var(--surface-border)" strokeDasharray="3 3" x1="40" x2="480" y1="100" y2="100" />
+                <line stroke="var(--surface-border)" strokeDasharray="3 3" x1="40" x2="480" y1="140" y2="140" />
 
                 {/* Y-Axis Labels */}
-                <text fill="#737686" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="24">500ms</text>
-                <text fill="#737686" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="64">350ms</text>
-                <text fill="#737686" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="104">200ms</text>
-                <text fill="#737686" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="144">50ms</text>
+                <text fill="var(--text-secondary)" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="24">{latencyMax} ms</text>
+                <text fill="var(--text-secondary)" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="64">{Math.round(latencyMax * 2 / 3)} ms</text>
+                <text fill="var(--text-secondary)" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="104">{Math.round(latencyMax / 3)} ms</text>
+                <text fill="var(--text-secondary)" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="144">{0} ms</text>
 
                 {/* Real Dynamic P99 Line (Red, Dashed) */}
                 <path
-                  d={generateChartPath(historyLatencyP99, 500, 180, 40, 20, 20, 40, 500)}
+                  d={generateChartPath(historyLatencyP99, 500, 180, 40, 20, 20, 40, latencyMax)}
                   fill="none"
-                  stroke="#D99A9A"
+                  stroke="var(--status-danger)"
                   strokeDasharray="4 4"
                   strokeLinecap="round"
                   strokeWidth="1.5"
@@ -1070,9 +1048,9 @@ export const InferenceMonitoringPage: React.FC = () => {
 
                 {/* Real Dynamic P95 Line (Indigo) */}
                 <path
-                  d={generateChartPath(historyLatencyP95, 500, 180, 40, 20, 20, 40, 500)}
+                  d={generateChartPath(historyLatencyP95, 500, 180, 40, 20, 20, 40, latencyMax)}
                   fill="none"
-                  stroke="#4f46e5"
+                  stroke="var(--status-info)"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth="2"
@@ -1080,9 +1058,9 @@ export const InferenceMonitoringPage: React.FC = () => {
 
                 {/* Real Dynamic P50 Line (Green) */}
                 <path
-                  d={generateChartPath(historyLatencyP50, 500, 180, 40, 20, 20, 40, 500)}
+                  d={generateChartPath(historyLatencyP50, 500, 180, 40, 20, 20, 40, latencyMax)}
                   fill="none"
-                  stroke="#62AA97"
+                  stroke="var(--status-success)"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth="1.8"
@@ -1119,7 +1097,7 @@ export const InferenceMonitoringPage: React.FC = () => {
             <div className="flex items-center justify-center gap-6 pt-2 font-mono text-xs text-slate-500 dark:text-neutral-400">
               <div className="flex items-center gap-1.5">
                 <span className="w-3 h-0.5 bg-red-500" />
-                <span>P99 (Max Jitter)</span>
+                <span>P99 (99th percentile)</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="w-3 h-1 bg-indigo-600 rounded" />
@@ -1157,7 +1135,7 @@ export const InferenceMonitoringPage: React.FC = () => {
                           backgroundColor: rep.color
                         }}
                         className="h-full flex items-center justify-center text-white font-mono text-xs font-bold transition-all"
-                        title={`${rep.name}: ${rep.traffic_share_pct}% (${rep.requests_served} reqs)`}
+                        title={`${rep.name}: ${rep.traffic_share_pct}% (${rep.reachable ? `${rep.requests_served} req` : '—'}s)`}
                       >
                         {rep.traffic_share_pct > 15 ? `${rep.traffic_share_pct}%` : ''}
                       </div>
@@ -1171,10 +1149,10 @@ export const InferenceMonitoringPage: React.FC = () => {
                         <div className="flex items-center gap-2">
                           <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: rep.color }} />
                           <span className="font-bold text-slate-900">{rep.name}</span>
-                          <span className="text-slate-400 text-[11px]">({rep.pod_ip})</span>
+                          <span className="text-slate-400 text-[11px]">({rep.reachable ? rep.pod_ip : '—'})</span>
                         </div>
                         <div className="flex items-center gap-3">
-                          <span className="text-slate-600">{rep.requests_served} requests</span>
+                          <span className="text-slate-600">{rep.reachable ? `${rep.requests_served} req` : '—'}uests</span>
                           <span className="font-bold" style={{ color: rep.color }}>{rep.traffic_share_pct}%</span>
                         </div>
                       </div>
@@ -1194,7 +1172,7 @@ export const InferenceMonitoringPage: React.FC = () => {
                 <div key={rep.name} className="flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded" style={{ backgroundColor: rep.color }} />
                   <span className="text-slate-900 font-medium">
-                    {rep.name} ({rep.traffic_share_pct}%)
+                    {rep.name} ({summary.total_requests ? `${rep.traffic_share_pct}%` : "—"})
                   </span>
                 </div>
               ))}
@@ -1207,67 +1185,42 @@ export const InferenceMonitoringPage: React.FC = () => {
               <div>
                 <h3 className="font-bold text-slate-900 text-sm">Pod Compute Saturation</h3>
                 <span className="text-xs text-slate-500">
-                  Real CPU Core Load % vs Memory Resident Set (RSS) % from K8s Metrics Server
+                  Kubernetes Metrics Server usage as a percentage of container limits
                 </span>
               </div>
               <Cpu size={18} className="text-slate-400" />
             </div>
 
-            {/* Resource Bars */}
-            <div className="w-full h-52 flex items-end justify-around px-8 pt-4 pb-2 bg-gradient-to-b from-slate-50/40 to-white rounded-2xl border border-slate-100/80">
-              {replicas.map((rep) => (
-                <div key={rep.name} className="flex flex-col items-center gap-2">
-                  <div className="flex items-end gap-2 h-32">
-                    {/* CPU Bar */}
-                    {rep.cpu_pct != null ? (
-                      <div
-                        className="w-8 rounded-t-lg flex items-center justify-center text-white/95 font-mono text-[10px] font-semibold transition-all"
-                        style={{
-                          height: `${Math.max(12, Math.min(100, rep.cpu_pct))}%`,
-                          backgroundColor: rep.color
-                        }}
-                        title={`CPU: ${rep.cpu_pct}% (${rep.cpu_raw})`}
-                      >
-                        {rep.cpu_pct > 5 ? `${rep.cpu_pct.toFixed(0)}%` : rep.cpu_raw}
-                      </div>
-                    ) : (
-                      <div className="w-7 bg-slate-200 rounded-t h-4 flex items-center justify-center text-[9px] font-mono text-slate-500">
-                        N/A
-                      </div>
-                    )}
-                    {/* Memory Bar */}
-                    {rep.mem_pct != null ? (
-                      <div
-                        className="w-8 bg-slate-300/75 rounded-t-lg flex items-center justify-center text-slate-700 font-mono text-[10px] font-semibold transition-all"
-                        style={{
-                          height: `${Math.max(12, Math.min(100, rep.mem_pct))}%`
-                        }}
-                        title={`Memory: ${rep.mem_pct}% (${rep.mem_raw})`}
-                      >
-                        {rep.mem_pct.toFixed(0)}%
-                      </div>
-                    ) : (
-                      <div className="w-7 bg-slate-200 rounded-t h-4 flex items-center justify-center text-[9px] font-mono text-slate-500">
-                        N/A
-                      </div>
-                    )}
+            {replicas.some(rep => rep.cpu_pct != null || rep.mem_pct != null) ? (
+              <div className="rounded-xl border border-[var(--surface-border)] bg-[var(--surface-muted)] p-3">
+                <div className="grid grid-cols-[2.6rem_minmax(0,1fr)]">
+                  <div aria-hidden="true" className="relative h-40 text-[10px] tabular-nums text-slate-500">
+                    {[100, 75, 50, 25, 0].map(value => <span key={value} className="absolute -translate-y-1/2" style={{top: `${100 - value}%`}}>{value}%</span>)}
                   </div>
-                  <span className="font-mono text-xs font-semibold text-slate-800">
-                    {rep.name}
-                  </span>
+                  <div className="relative">
+                    <div aria-hidden="true" className="absolute inset-x-0 top-0 h-40">
+                      {[0, 25, 50, 75, 100].map(top => <div key={top} className="absolute w-full border-t border-[var(--surface-border)]" style={{top: `${top}%`}} />)}
+                    </div>
+                    <div className="relative flex justify-around gap-1">
+                      {replicas.map(rep => <div key={rep.name} className="min-w-0 flex-1 text-center">
+                        <div className="mx-auto flex h-40 w-3/4 max-w-20 items-end justify-center gap-1">
+                          {rep.cpu_pct != null && <div className="w-1/2 rounded-t bg-[var(--status-info)]" style={{height: `${rep.cpu_pct}%`}} />}
+                          {rep.mem_pct != null && <div className="w-1/2 rounded-t bg-[var(--status-success)]" style={{height: `${rep.mem_pct}%`}} />}
+                        </div>
+                        <div className="mt-2 break-words text-[10px] tabular-nums text-slate-600">
+                          <p className="font-semibold">{rep.name}</p>
+                          <p>CPU {rep.cpu_pct == null ? 'N/A' : `${rep.cpu_raw} / ${rep.cpu_pct}%`}</p>
+                          <p>Mem {rep.mem_pct == null ? 'N/A' : `${rep.mem_raw} / ${rep.mem_pct}%`}</p>
+                        </div>
+                      </div>)}
+                    </div>
+                  </div>
                 </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-center gap-6 pt-2 font-mono text-xs text-slate-500 dark:text-neutral-400">
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-indigo-600" />
-                <span>CPU Compute Load</span>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded bg-slate-300 dark:bg-neutral-700" />
-                <span>Memory Allocated (RSS)</span>
-              </div>
+            ) : <p className="rounded-xl border border-[var(--surface-border)] p-6 text-center text-sm text-slate-500">Pod resource samples unavailable.</p>}
+            <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 pt-3 text-xs text-slate-600">
+              <span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-[var(--status-info)]" />CPU (500 millicore limit)</span>
+              <span className="flex items-center gap-1.5"><i className="size-2.5 rounded-sm bg-[var(--status-success)]" />Memory (512 MiB limit)</span>
             </div>
           </div>
 
@@ -1275,42 +1228,30 @@ export const InferenceMonitoringPage: React.FC = () => {
           <div className="min-w-0 rounded-2xl border border-slate-200/70 dark:border-neutral-800 bg-white dark:bg-[#151515] p-5 shadow-[0_10px_28px_rgba(15,23,42,0.04)] sm:p-6 flex flex-col justify-between">
             <div className="flex items-center justify-between mb-3">
               <div>
-                <h3 className="font-bold text-slate-900 dark:text-neutral-100 text-sm">Throughput vs Transient Errors</h3>
-                <span className="text-xs text-slate-500 dark:text-neutral-400">System stability and error occurrence verification</span>
+                <h3 className="font-bold text-slate-900 dark:text-neutral-100 text-sm">Inference Request Rate</h3>
+                <span className="text-xs text-slate-500 dark:text-neutral-400">Measured request rate between telemetry samples</span>
               </div>
-              <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-mono text-xs font-bold border border-emerald-200 dark:border-emerald-800">
-                SLO: 99.9% TARGET
-              </span>
+
             </div>
 
             <div className="w-full h-52 pt-2">
               <svg className="w-full h-full" fill="none" viewBox="0 0 500 180">
-                <line stroke="#E9EEF5" strokeDasharray="2 2" x1="40" x2="460" y1="30" y2="30" />
-                <line stroke="#E9EEF5" strokeDasharray="2 2" x1="40" x2="460" y1="80" y2="80" />
-                <line stroke="#E9EEF5" strokeDasharray="2 2" x1="40" x2="460" y1="130" y2="130" />
-                <text fill="#737686" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="34">20 rps</text>
-                <text fill="#737686" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="84">10 rps</text>
-                <text fill="#737686" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="134">0 rps</text>
-                <text fill="#EF4444" fontFamily="JetBrains Mono" fontSize="10" x="465" y="34">1.0%</text>
-                <text fill="#EF4444" fontFamily="JetBrains Mono" fontSize="10" x="465" y="84">0.5%</text>
-                <text fill="#EF4444" fontFamily="JetBrains Mono" fontSize="10" x="465" y="134">0.0%</text>
+                <line stroke="var(--surface-border)" strokeDasharray="2 2" x1="40" x2="460" y1="30" y2="30" />
+                <line stroke="var(--surface-border)" strokeDasharray="2 2" x1="40" x2="460" y1="80" y2="80" />
+                <line stroke="var(--surface-border)" strokeDasharray="2 2" x1="40" x2="460" y1="130" y2="130" />
+                <text fill="var(--text-secondary)" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="34">{rateMax} rps</text>
+                <text fill="var(--text-secondary)" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="84">{rateMax / 2} rps</text>
+                <text fill="var(--text-secondary)" fontFamily="JetBrains Mono" fontSize="10" textAnchor="end" x="35" y="134">0 rps</text>
 
-                {/* Real Dynamic Throughput Line */}
+                {/* Observed request-rate line */}
                 <path
-                  d={generateChartPath(historyThroughput, 500, 180, 40, 40, 30, 40, 20)}
+                  d={generateChartPath(historyThroughput, 500, 180, 40, 40, 30, 50, rateMax)}
                   fill="none"
-                  stroke="#4f46e5"
+                  stroke="var(--status-info)"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth="2"
                 />
-
-                {/* Real Error occurrences only if error count > 0 */}
-                {summary.total_errors > 0 ? (
-                  <rect fill="#EF4444" height="20" rx="1" width="8" x="280" y="140" />
-                ) : (
-                  <circle cx="280" cy="155" r="2" fill="#10B981" />
-                )}
               </svg>
             </div>
 
@@ -1321,7 +1262,7 @@ export const InferenceMonitoringPage: React.FC = () => {
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded bg-red-500" />
-                <span>Transient 5xx Errors ({summary.error_rate_pct}%)</span>
+                <span>{summary.total_requests ? `Cumulative replica errors: ${summary.error_rate_pct}%` : "No error-rate samples"}</span>
               </div>
             </div>
           </div>
@@ -1340,7 +1281,7 @@ export const InferenceMonitoringPage: React.FC = () => {
         <div className="w-full p-5 sm:p-6 rounded-xl bg-white border border-slate-200 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div>
-              <h3 className="text-base font-bold text-slate-900">Real-Time Request Activity & Ingress Log</h3>
+              <h3 className="text-base font-bold text-slate-900">Recent Inference Requests</h3>
               <span className="text-xs text-slate-500">
                 Instantaneous audit trail of requests observed and served across backend replicas via {isGatewayActive ? `Custom ${activeStrategyTitle} Gateway` : 'Native Kubernetes Service'}
               </span>
@@ -1408,7 +1349,7 @@ export const InferenceMonitoringPage: React.FC = () => {
                             : row.traffic_type || 'Pod telemetry'}
                       </td>
                       <td className="py-2 px-3 text-slate-600 dark:text-neutral-300 font-sans text-xs">
-                        {row.routing_mechanism || 'Native K8s Service (L4 iptables)'}
+                        {row.routing_mechanism || 'Unknown path'}
                       </td>
                       <td className="py-2 px-3 text-slate-900 dark:text-neutral-100 font-semibold">
                         {row.observed_latency_ms} ms
@@ -1499,13 +1440,13 @@ export const InferenceMonitoringPage: React.FC = () => {
                 <span className="font-bold text-slate-900 dark:text-neutral-100">{selectedReplicaModal.requests_served} total</span>
               </div>
               <div className="flex justify-between p-2 rounded bg-slate-50 dark:bg-neutral-900 border border-slate-100 dark:border-neutral-800">
-                <span className="text-slate-500 dark:text-neutral-400">CPU Core Usage (K8s Metrics Server)</span>
+                <span className="text-slate-500 dark:text-neutral-400">CPU usage (% of 500m limit)</span>
                 <span className="font-bold text-slate-900 dark:text-neutral-100">
                   {selectedReplicaModal.cpu_pct != null ? `${selectedReplicaModal.cpu_raw} (${selectedReplicaModal.cpu_pct.toFixed(1)}%)` : 'N/A'}
                 </span>
               </div>
               <div className="flex justify-between p-2 rounded bg-slate-50 dark:bg-neutral-900 border border-slate-100 dark:border-neutral-800">
-                <span className="text-slate-500 dark:text-neutral-400">Memory RSS Usage (K8s Metrics Server)</span>
+                <span className="text-slate-500 dark:text-neutral-400">Memory working set (% of 512 MiB limit)</span>
                 <span className="font-bold text-slate-900 dark:text-neutral-100">
                   {selectedReplicaModal.mem_pct != null ? `${selectedReplicaModal.mem_raw} (${selectedReplicaModal.mem_pct.toFixed(1)}%)` : 'N/A'}
                 </span>
@@ -1516,10 +1457,6 @@ export const InferenceMonitoringPage: React.FC = () => {
                   {selectedReplicaModal.gateway_score != null ? selectedReplicaModal.gateway_score.toFixed(3) : 'No Adaptive decision yet'}
                   {selectedReplicaModal.gateway_selected ? ' · LAST SELECTED' : ''}
                 </span>
-              </div>
-              <div className="flex justify-between p-2 rounded bg-slate-50 dark:bg-neutral-900 border border-slate-100 dark:border-neutral-800">
-                <span className="text-slate-500 dark:text-neutral-400">Benchmark Score (Preview)</span>
-                <span className="font-bold text-indigo-600 dark:text-indigo-400">{selectedReplicaModal.score.toFixed(3)}</span>
               </div>
             </div>
             <div className="px-5 py-3 bg-slate-50 dark:bg-neutral-900 border-t border-slate-200 dark:border-neutral-800 flex justify-end">

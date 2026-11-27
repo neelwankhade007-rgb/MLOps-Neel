@@ -6,6 +6,7 @@ import Button from '../components/common/Button';
 import Header from '../components/layout/Header';
 import ExperimentList from '../components/registry/ExperimentList';
 import ModelList from '../components/registry/ModelList';
+import ServingPoolPanel from '../components/registry/ServingPoolPanel';
 import DeploymentList from '../components/registry/DeploymentList';
 import { StatCardSkeleton } from '../components/common/Skeleton';
 import { useModels } from '../hooks/useModels';
@@ -263,7 +264,7 @@ export const RegistryPage: React.FC = () => {
                       Model Selected For Serving
                     </p>
                     <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
-                      {selectedModelObj?.name || `Model #${selectedModel}`} will be loaded into active serving memory.
+                      {selectedModelObj?.name || `Model #${selectedModel}`} will be registered as a serving endpoint. Prediction requires its run to be active.
                     </p>
                   </div>
                 </div>
@@ -283,6 +284,8 @@ export const RegistryPage: React.FC = () => {
           </form>
         </Card>
       </div>
+
+      <ServingPoolPanel deployments={filteredDeployments} refresh={refreshDeployments} />
 
       {/* Deployments List */}
       <DeploymentList

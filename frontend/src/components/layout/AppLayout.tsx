@@ -28,7 +28,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   }, [sidebarCollapsed]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 dark:bg-[#0a0a0a]">
+    <div className="flex h-screen overflow-hidden bg-[var(--surface-base)] dark:bg-[#0a0a0a]">
       {/* Sidebar with Desktop Collapse + Mobile Drawer */}
       <Sidebar
         collapsed={sidebarCollapsed}

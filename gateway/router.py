@@ -83,7 +83,7 @@ class RoundRobinRouter:
 
     # -- discovery --------------------------------------------------------
 
-    def _is_endpoint_ready(self, ip: str) -> bool:
+    def _is_endpoint_ready(self, ip: str) -> Optional[str]:
         """Probe /ready endpoint of an inference replica."""
         url = f"http://{ip}:{INFERENCE_PORT}/ready"
         try:
@@ -94,12 +94,10 @@ class RoundRobinRouter:
                 if resp.status == 200:
                     data = json.loads(resp.read().decode())
                     if data.get("status") == "ready":
-                        if "run_id" in data and not self._model_run_id:
-                            self._model_run_id = data["run_id"]
-                        return True
+                        return data.get("run_id")
         except Exception:
             pass
-        return False
+        return None
 
     def _resolve_endpoints(self) -> List[str]:
         """Resolve headless DNS to a sorted list of replica IPs."""
@@ -116,13 +114,18 @@ class RoundRobinRouter:
     def refresh(self) -> List[str]:
         """Perform a single synchronous refresh and return the new list."""
         raw_ips = self._resolve_endpoints()
-        if self.check_health and raw_ips:
-            # Filter to only healthy, ready endpoints
-            ready_ips = [ip for ip in raw_ips if self._is_endpoint_ready(ip)]
+        active_run = None
+        if self.check_health:
+            observed = {ip: self._is_endpoint_ready(ip) for ip in raw_ips}
+            run_ids = {run for run in observed.values() if run}
+            if len(run_ids) == 1:
+                active_run = next(iter(run_ids))
+            ready_ips = [ip for ip in raw_ips if active_run and observed[ip] == active_run]
         else:
             ready_ips = raw_ips
 
         with self._lock:
+            self._model_run_id = active_run
             if ready_ips != self._endpoints:
                 logger.info(
                     "Endpoints updated: %s -> %s", self._endpoints, ready_ips

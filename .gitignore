@@ -79,4 +79,9 @@ IMPLEMENTATION_REPORT.md
 
 # Local benchmark documentation and credentials
 /results.md
+/adaptive-improvement.md
+/adaptive-investigation.md
+/application-readiness.md
+/model-serving-readiness.md
+/report-review/
 *.dpapi.json

@@ -68,6 +68,12 @@ spec:
                 configMapKeyRef:
                   name: mlops-config
                   key: MLFLOW_S3_ENDPOINT_URL
+            - name: SERVING_OPERATOR_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mlops-serving-operator
+                  key: key
+                  optional: true
             - name: GATEWAY_URL
               value: "http://inference-gateway:8080"
             - name: WRR_WEIGHTS

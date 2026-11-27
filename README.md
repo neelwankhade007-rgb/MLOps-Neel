@@ -130,19 +130,33 @@ kubectl apply -f kubernetes/monitoring/
 
 ### 6. Prepare a model on a fresh cluster
 
-The manifests reference a model run from an existing environment. A new MinIO volume starts empty. If inference readiness reports missing artifacts, open the frontend, create an account, upload a dataset, train a model, and register the successful run. Use its MLflow run ID below. Training must produce both the model artifact and `explicit_schema.json`.
+The manifests reference an existing MLflow run. On a fresh cluster, open the frontend, create an account, upload a dataset, train a model, register the completed run and create a deployment in **Registry & Deployments**. Training must produce both the model artifact and `explicit_schema.json`.
+
+Provision the operator key before starting the backend. For a backend that is already running, restart it after provisioning so it reads the new Secret. Use an operator-only password manager to store a unique, high-entropy key. This PowerShell command prompts for it without echoing it or storing it in command history.
 
 ```powershell
-$runId = Read-Host 'MLflow run ID'
-kubectl -n mlops set env deployment/backend INFERENCE_RUN_ID=$runId
-kubectl -n mlops set env deployment/inference-service MODEL_RUN_ID=$runId
-kubectl -n mlops set env deployment/inference-gateway MODEL_RUN_ID=$runId
+$protectedKey = Read-Host 'Shared serving pool operator key' -AsSecureString
+$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($protectedKey)
+try {
+    $value = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+    if ($value.Length -lt 32) { throw 'Use a generated key of at least 32 characters.' }
+    @{
+        apiVersion = 'v1'
+        kind = 'Secret'
+        metadata = @{ name = 'mlops-serving-operator'; namespace = 'mlops' }
+        type = 'Opaque'
+        data = @{ key = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value)) }
+    } | ConvertTo-Json -Depth 4 -Compress | kubectl apply --server-side -f -
+    if ($LASTEXITCODE -ne 0) { throw 'Operator key setup failed.' }
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+    Remove-Variable value, protectedKey -ErrorAction SilentlyContinue
+}
+kubectl -n mlops rollout restart deployment/backend
 kubectl -n mlops rollout status deployment/backend --timeout=180s
-kubectl -n mlops rollout status deployment/inference-service --timeout=300s
-kubectl -n mlops rollout status deployment/inference-gateway --timeout=180s
 ```
 
-Create an application deployment for the registered model in the Registry page and try one prediction from the UI. Record the run ID in your environment configuration if you redeploy from manifests. Inspect inference logs if artifact loading fails.
+In **Registry & Deployments → Shared serving pool**, select an owned deployment, enter the operator key and activate it. Predictions pause during the transition and resume after all three replicas and the gateway report the selected run. A failed rollout attempts to restore the previous run. For an unavailable pool, check inference and backend logs before retrying an owned known-good deployment. Preserve the database journal and avoid applying the static inference manifest over an activated deployment because it contains the bootstrap run ID. Image-only upgrades preserve the active run.
 
 ### Optional benchmarking
 
@@ -293,4 +307,30 @@ The build command runs TypeScript project checks and creates the production fron
 - **Browser cannot reach the Kubernetes app:** leave the `kubectl port-forward` command running and open <http://localhost:8080>.
 - **Compose services are not running:** inspect `docker compose ps` and `docker compose logs <service-name>` (for example, `docker compose logs backend`).
 - **Local frontend requests fail:** check that the backend is running on port 8000 and that `VITE_API_URL` was set before starting Vite.
+
+## Quick restart after stopping Minikube
+
+Use these steps to reopen the existing Nexus dashboard after `minikube stop`.
+
+1. Open Docker Desktop and wait for Docker to start. Then run this in PowerShell.
+
+   ```powershell
+   minikube -p minikube start
+   ```
+
+2. **Optional readiness check.** This command waits for the existing inference deployment to become ready. It is read-only.
+
+   ```powershell
+   kubectl --context minikube -n mlops rollout status deployment/inference-service --timeout=180s
+   ```
+
+   For a quick snapshot, run `kubectl --context minikube -n mlops get pods`. Expect all three inference Pods to report ready.
+
+3. Start the dashboard tunnel and leave that PowerShell window open.
+
+   ```powershell
+   kubectl --context minikube -n mlops port-forward --address 127.0.0.1 service/frontend 8080:80
+   ```
+
+4. Open <http://127.0.0.1:8080> and sign in. Your existing model and data are preserved when you restart the same Minikube profile.
 

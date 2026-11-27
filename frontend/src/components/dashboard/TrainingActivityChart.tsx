@@ -56,44 +56,44 @@ export const TrainingActivityChart: React.FC<TrainingActivityChartProps> = ({
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" opacity={0.6} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-border)" opacity={0.6} />
               <XAxis
                 dataKey="month"
-                tick={{ fontSize: 11, fill: '#64748b' }}
+                tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
                 allowDecimals={false}
-                tick={{ fontSize: 11, fill: '#64748b' }}
+                tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#1e293b',
-                  borderColor: '#334155',
+                  backgroundColor: 'var(--surface-card)',
+                  borderColor: 'var(--surface-border)',
                   borderRadius: '0.75rem',
-                  color: '#ffffff',
+                  color: 'var(--text-primary)',
                   fontSize: '12px',
                 }}
-                itemStyle={{ color: '#818cf8' }}
+                itemStyle={{ color: 'var(--text-primary)' }}
               />
               <Line
                 type="monotone"
                 dataKey="jobs"
                 name="Completed Jobs"
-                stroke="#4f46e5"
+                stroke="var(--status-info)"
                 strokeWidth={2.5}
                 dot={{
                   r: 4,
-                  fill: '#4f46e5',
+                  fill: 'var(--status-info)',
                   strokeWidth: 2,
-                  stroke: '#ffffff',
+                  stroke: 'var(--text-primary)',
                 }}
                 activeDot={{
                   r: 6,
-                  fill: '#4338ca',
+                  fill: 'var(--brand-primary)',
                 }}
               />
             </LineChart>

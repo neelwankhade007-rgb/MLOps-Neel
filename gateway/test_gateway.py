@@ -35,6 +35,22 @@ class TestRoundRobinRouter:
         r = RoundRobinRouter()
         assert r.next_endpoint() is None
 
+    def test_mixed_run_discovery_fails_closed_and_recovers(self):
+        r = RoundRobinRouter()
+        r.check_health = True
+        ips = ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
+        with patch.object(r, "_resolve_endpoints", return_value=ips), patch.object(
+            r, "_is_endpoint_ready", side_effect=["previous", "candidate", "candidate"]
+        ):
+            assert r.refresh() == []
+            assert r.model_run_id is None
+            assert r.next_endpoint() is None
+        with patch.object(r, "_resolve_endpoints", return_value=ips), patch.object(
+            r, "_is_endpoint_ready", return_value="candidate"
+        ):
+            assert len(r.refresh()) == 3
+            assert r.model_run_id == "candidate"
+
     def test_single_endpoint(self):
         r = RoundRobinRouter()
         r.check_health = False
