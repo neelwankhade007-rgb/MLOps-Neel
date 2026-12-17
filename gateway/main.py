@@ -86,11 +86,14 @@ async def predict(request: Request):
                 time.perf_counter_ns() - start - upstream_ns[0])
 
 
-async def post_upstream(client, url, body, strategy, upstream_ns):
+async def post_upstream(client, url, body, strategy, upstream_ns, expected_run=None):
     start = time.perf_counter_ns()
     outcome = "error"
     try:
-        response = await client.post(url, content=body, headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if expected_run:
+            headers["X-Model-Run-ID"] = expected_run
+        response = await client.post(url, content=body, headers=headers)
         outcome = "ok" if 200 <= response.status_code < 300 else "http_error"
         return response
     except httpx.TimeoutException:
@@ -152,7 +155,7 @@ async def forward_prediction(request: Request, strategy: str, upstream_ns: list[
             attempted.append(target)
             attempt_status = None
             try:
-                upstream_resp = await post_upstream(client, url, body, strategy, upstream_ns)
+                upstream_resp = await post_upstream(client, url, body, strategy, upstream_ns, expected_run_id)
                 attempt_status = upstream_resp.status_code
                 break  # Successfully communicated with replica
             except httpx.TimeoutException:

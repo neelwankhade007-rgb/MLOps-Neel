@@ -108,3 +108,15 @@ Node-mode preflight combines generator version and authenticated-path Service re
 The gateway reads ADAPTIVE_POLICY at start. Set it to original to reproduce the greedy control or observed to collect initial and periodic observations using normal authenticated predictions. The observed policy budgets at most one periodic probe every two seconds and only probes ready, idle replicas. The gateway's adaptive-scores endpoint reports the active policy, per-endpoint observation age and cumulative bootstrap/refresh counts.
 
 For a diagnostic pilot, use --strategy adaptive --expected-adaptive-policy original (or observed) with --restart-gateway, --rate 5 and the pinned --node-k6-image. The runner verifies the deployed variant and archives it in the frozen signature. Use separate output directories and the same repetition offset for the two policies in a matched pair.
+
+## Experimental results in the application
+
+Open Experimental Results from the app sidebar and choose Load validated Minikube results. The bundle contains only sanitized, qualified run-level measurements. Import results JSON replaces the displayed data in the current page and does not upload the file. Unavailable metrics display as a dash.
+
+Export a future compatible archive with:
+
+```powershell
+python benchmarks/k6/export_dashboard.py <archive-root> <bundle.json> --environment AWS --policy Observed --workload <workload-name>
+```
+
+The exporter expects the archive's raw/ directory to contain suites with analysis/validation.json. Keep experimental signatures distinct. Version 1 bundle records contain environment, policy, workload, scenario, rate, repeat, strategy and the metrics array in the order documented in ExperimentalResultsPage.tsx. Missing metrics use null. The exporter strips raw paths, run IDs, replicas' identifiers and configuration details. Import the new bundle through the page without a frontend rebuild.

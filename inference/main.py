@@ -159,6 +159,9 @@ async def predict(request: Request):
     """
     global request_counter, success_counter, error_counter, total_latency_ms, active_requests
     
+    expected_run = request.headers.get("X-Model-Run-ID")
+    if expected_run and expected_run != MODEL_RUN_ID:
+        raise HTTPException(status_code=409, detail="Unexpected model run for this replica")
     t_start = time.perf_counter()
     req_id = f"req-{uuid.uuid4().hex[:6]}"
     active_requests += 1
@@ -282,6 +285,7 @@ async def predict(request: Request):
 
         return {
             "prediction": pred_output,
+            "model_run_id": MODEL_RUN_ID,
             "replica_id": REPLICA_ID,
             "request_id": req_id,
             "latency_ms": round(latency_ms, 3)

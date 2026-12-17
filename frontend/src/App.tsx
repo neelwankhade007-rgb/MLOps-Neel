@@ -21,6 +21,7 @@ const DatasetsPage = lazy(() => import('./pages/DatasetsPage'));
 const TrainingPage = lazy(() => import('./pages/TrainingPage'));
 const RegistryPage = lazy(() => import('./pages/RegistryPage'));
 const PredictPage = lazy(() => import('./pages/PredictPage'));
+const ExperimentalResultsPage = lazy(() => import('./pages/ExperimentalResultsPage'));
 const InferenceMonitoringPage = lazy(() => import('./pages/InferenceMonitoringPage'));
 
 const PageFallback: React.FC = () => (
@@ -74,6 +75,7 @@ const AppContent: React.FC = () => {
               <Route path="/training" element={<TrainingPage />} />
               <Route path="/registry" element={<RegistryPage />} />
               <Route path="/predict" element={<PredictPage />} />
+              <Route path="/experimental-results" element={<ExperimentalResultsPage />} />
               <Route path="/inference-monitoring" element={<InferenceMonitoringPage />} />
               <Route path="/adaptive-load-balancing" element={<Navigate to="/inference-monitoring" replace />} />
               <Route path="/login" element={<Navigate to="/" replace />} />

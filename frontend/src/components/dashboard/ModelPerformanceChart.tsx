@@ -57,25 +57,25 @@ export const ModelPerformanceChart: React.FC<ModelPerformanceChartProps> = ({
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" opacity={0.6} />
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-border)" opacity={0.6} />
               <XAxis
                 dataKey="metric"
-                tick={{ fontSize: 11, fill: '#64748b' }}
+                tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
                 domain={['auto', 'auto']}
-                tick={{ fontSize: 11, fill: '#64748b' }}
+                tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#1e293b',
-                  borderColor: '#334155',
+                  backgroundColor: 'var(--surface-card)',
+                  borderColor: 'var(--surface-border)',
                   borderRadius: '0.75rem',
-                  color: '#ffffff',
+                  color: 'var(--text-primary)',
                   fontSize: '12px',
                 }}
                 formatter={(value: any, _name: any, item: any) => [
@@ -86,7 +86,7 @@ export const ModelPerformanceChart: React.FC<ModelPerformanceChartProps> = ({
               <Bar
                 dataKey="value"
                 name="Score"
-                fill="#6366f1"
+                fill="var(--status-info)"
                 radius={[6, 6, 0, 0]}
               />
             </BarChart>

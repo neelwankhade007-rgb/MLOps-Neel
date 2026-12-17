@@ -8,6 +8,8 @@ export interface FeatureSchema {
 export interface Deployment {
   id?: number;
   name: string;
+  run_id?: string;
+  can_activate?: boolean;
   deployment_name?: string;
   model_id: number | string;
   endpoint?: string;

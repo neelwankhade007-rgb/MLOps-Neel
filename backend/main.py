@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, status
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Header, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
@@ -20,6 +20,10 @@ from ml_utils import (
 from routing import routing_config
 
 import uuid
+import os
+import secrets
+
+import serving_activation as serving
 
 # Constants
 SECRET_KEY = "supersecretkey"
@@ -40,9 +44,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Global in-memory deployed models
-deployed_models = {}
-
 def get_db():
     db = SessionLocal()
     try:
@@ -53,7 +54,7 @@ def get_db():
 @app.on_event("startup")
 def startup_event():
     init_minio()
-    # Auto-load existing deployments into memory on startup
+    serving.initialize()
     db = SessionLocal()
     try:
         # Backfill target_column for existing experiments from MLflow schema
@@ -69,17 +70,6 @@ def startup_event():
                     pass
             db.commit()
 
-        deployments = db.query(Deployment).all()
-        for dep in deployments:
-            model_record = db.query(RegisteredModel).filter(RegisteredModel.id == dep.model_id).first()
-            if model_record:
-                exp = db.query(Experiment).filter(Experiment.id == model_record.experiment_id).first()
-                if exp and exp.run_id:
-                    try:
-                        deployed_models[dep.name] = load_mlflow_model(exp.run_id)
-                        print(f"Auto-loaded deployed model: {dep.name}")
-                    except Exception as e:
-                        print(f"Failed to auto-load model {dep.name}: {e}")
     finally:
         db.close()
 
@@ -146,12 +136,18 @@ def refresh_token(current_user: User = Depends(get_current_user)):
 
 @app.get("/health")
 @app.get("/api/v1/health")
-def health_check():
+def health_check(db: Session = Depends(get_db)):
+    pool = serving.state(db)
+    active = 0
+    if pool and pool.phase in serving.AVAILABLE:
+        active = (db.query(Deployment).join(RegisteredModel, Deployment.model_id == RegisteredModel.id)
+                  .join(Experiment, RegisteredModel.experiment_id == Experiment.id)
+                  .filter(Experiment.run_id == pool.active_run).count())
     return {
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat() + "Z",
         "session_id": BACKEND_SESSION_ID,
-        "active_deployments": len(deployed_models)
+        "active_deployments": active
     }
 
 @app.get("/api/v1/auth/session")
@@ -165,7 +161,6 @@ def check_resource_ownership(resource, current_user: User):
             raise HTTPException(status_code=403, detail="Not authorized to delete this resource")
 
 def delete_deployment_internal(dep: Deployment, db: Session):
-    deployed_models.pop(dep.name, None)
     db.delete(dep)
 
 def delete_model_internal(model: RegisteredModel, db: Session):
@@ -173,6 +168,15 @@ def delete_model_internal(model: RegisteredModel, db: Session):
     for dep in deployments:
         delete_deployment_internal(dep, db)
     db.delete(model)
+
+def check_serving_runs_before_deletion(experiments, db: Session):
+    if not experiments:
+        return
+    if not serving.try_transaction_lock(db, shared=True):
+        raise HTTPException(status_code=409, detail="Model transition is in progress")
+    pool = serving.state(db)
+    if pool and any(exp.run_id and exp.run_id in (pool.active_run, pool.target_run) for exp in experiments):
+        raise HTTPException(status_code=409, detail="Cannot delete the active or pending serving run")
 
 def delete_experiment_internal(exp: Experiment, db: Session):
     models = db.query(RegisteredModel).filter(RegisteredModel.experiment_id == exp.id).all()
@@ -232,6 +236,7 @@ def delete_dataset(dataset_id: int, db: Session = Depends(get_db), current_user:
     if not ds:
         raise HTTPException(status_code=404, detail="Dataset not found")
     check_resource_ownership(ds, current_user)
+    check_serving_runs_before_deletion(db.query(Experiment).filter_by(dataset_id=ds.id).all(), db)
     delete_dataset_internal(ds, db)
     db.commit()
     return {"success": True, "message": f"Dataset {dataset_id} deleted successfully"}
@@ -240,6 +245,10 @@ def delete_dataset(dataset_id: int, db: Session = Depends(get_db), current_user:
 def clear_datasets(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     datasets = db.query(Dataset).filter((Dataset.user_id == current_user.id) | (Dataset.user_id.is_(None))).all()
     count = len(datasets)
+    if datasets:
+        check_serving_runs_before_deletion(
+            db.query(Experiment).filter(Experiment.dataset_id.in_([ds.id for ds in datasets])).all(), db
+        )
     for ds in datasets:
         delete_dataset_internal(ds, db)
     db.commit()
@@ -325,6 +334,7 @@ def delete_experiment(experiment_id: int, db: Session = Depends(get_db), current
     if not exp:
         raise HTTPException(status_code=404, detail="Experiment not found")
     check_resource_ownership(exp, current_user)
+    check_serving_runs_before_deletion([exp], db)
     delete_experiment_internal(exp, db)
     db.commit()
     return {"success": True, "message": f"Experiment {experiment_id} deleted successfully"}
@@ -333,6 +343,7 @@ def delete_experiment(experiment_id: int, db: Session = Depends(get_db), current
 def clear_experiments(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     experiments = db.query(Experiment).filter((Experiment.user_id == current_user.id) | (Experiment.user_id.is_(None))).all()
     count = len(experiments)
+    check_serving_runs_before_deletion(experiments, db)
     for exp in experiments:
         delete_experiment_internal(exp, db)
     db.commit()
@@ -342,6 +353,8 @@ def clear_experiments(db: Session = Depends(get_db), current_user: User = Depend
 @app.post("/api/v1/models")
 def register_model(req: ModelRegister, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     exp = db.query(Experiment).filter(Experiment.id == req.experiment_id).first()
+    if exp is None:
+        raise HTTPException(status_code=404, detail="Experiment not found")
     model = RegisteredModel(name=req.name, experiment_id=req.experiment_id, version="v1", user_id=current_user.id)
     db.add(model)
     db.commit()
@@ -394,8 +407,7 @@ def deploy_model(model_id: int, req: DeploymentCreate, db: Session = Depends(get
     
     # Load model into memory dynamically
     try:
-        loaded_model = load_mlflow_model(exp.run_id)
-        deployed_models[req.name] = loaded_model
+        load_mlflow_model(exp.run_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
         
@@ -410,7 +422,12 @@ def deploy_model(model_id: int, req: DeploymentCreate, db: Session = Depends(get
     db.commit()
     db.refresh(deployment)
     
-    return {"success": True, "deployment": deployment}
+    pool = serving.state(db)
+    deployed = {column.name: getattr(deployment, column.name) for column in Deployment.__table__.columns}
+    deployed.update(run_id=exp.run_id,
+                    status="active" if pool and pool.phase in serving.AVAILABLE
+                    and exp.run_id == pool.active_run else "pending")
+    return {"success": True, "deployment": deployed}
 
 @app.get("/api/v1/deployments")
 def get_deployments(
@@ -419,10 +436,67 @@ def get_deployments(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    query = db.query(Deployment)
+    pool = serving.state(db)
+    query = (db.query(Deployment, Experiment.run_id, RegisteredModel.user_id, Experiment.user_id)
+             .join(RegisteredModel, Deployment.model_id == RegisteredModel.id)
+             .join(Experiment, RegisteredModel.experiment_id == Experiment.id))
     if limit is not None and limit > 0:
-        return query.offset(skip).limit(limit).all()
-    return query.all()
+        query = query.offset(skip).limit(limit)
+    return [{**{column.name: getattr(dep, column.name) for column in Deployment.__table__.columns},
+             "run_id": run_id, "can_activate": dep.user_id == current_user.id
+             and model_owner in (None, current_user.id) and experiment_owner in (None, current_user.id),
+             "status": "active" if pool and pool.phase in serving.AVAILABLE
+             and run_id == pool.active_run else "pending"}
+            for dep, run_id, model_owner, experiment_owner in query.all()]
+
+@app.get("/api/v1/serving-pool")
+def serving_pool(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    pool = serving.state(db)
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Serving state is not initialized")
+    count = pool.ready_replicas
+    if pool.phase in serving.AVAILABLE and (serving.SA / "token").exists():
+        try:
+            count = serving.PoolCluster().ready_count(pool.active_run)
+        except (OSError, ValueError, KeyError):
+            count = 0
+    return {"active_run": pool.active_run, "target_run": pool.target_run, "phase": pool.phase,
+            "ready_replicas": count, "expected_replicas": 3, "message": pool.message,
+            "activation_enabled": bool(os.getenv("SERVING_OPERATOR_KEY"))}
+
+
+@app.post("/api/v1/deployments/{deployment_id}/activate", status_code=202)
+def activate_deployment(deployment_id: int, operator_key: str = Header(default="", alias="X-Serving-Operator-Key"),
+                        db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    key = os.getenv("SERVING_OPERATOR_KEY", "")
+    if not key or not secrets.compare_digest(key.encode(), operator_key.encode()):
+        raise HTTPException(status_code=403, detail="Serving operator authorization required")
+    if not (serving.SA / "token").exists():
+        raise HTTPException(status_code=503, detail="Kubernetes activation is unavailable")
+    if not serving.try_transaction_lock(db):
+        raise HTTPException(status_code=409, detail="Serving pool is busy")
+    pool = serving.state(db)
+    if not pool or pool.phase in serving.TRANSITION:
+        raise HTTPException(status_code=409, detail="An activation is already pending")
+    result = (db.query(Deployment, RegisteredModel, Experiment)
+              .join(RegisteredModel, Deployment.model_id == RegisteredModel.id)
+              .join(Experiment, RegisteredModel.experiment_id == Experiment.id)
+              .filter(Deployment.id == deployment_id).first())
+    if not result:
+        raise HTTPException(status_code=404, detail="Deployment not found")
+    dep, model, experiment = result
+    if dep.user_id != current_user.id or any(
+            resource.user_id not in (None, current_user.id) for resource in (model, experiment)):
+        raise HTTPException(status_code=403, detail="Activation requires ownership of the deployment and its model")
+    if not experiment.run_id or experiment.status not in (None, "completed"):
+        raise HTTPException(status_code=422, detail="Deployment has no completed MLflow model")
+    pool.target_run = experiment.run_id
+    pool.phase = "queued"
+    pool.ready_replicas = 0
+    pool.message = None
+    db.commit()
+    return {"phase": "queued", "target_run": experiment.run_id}
+
 
 @app.delete("/api/v1/deployments/{deployment_id}")
 def delete_deployment(deployment_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -476,7 +550,6 @@ import os as _os
 import urllib.error as _urllib_error
 
 GATEWAY_URL = _os.environ.get("GATEWAY_URL", "http://inference-gateway:8080")
-INFERENCE_RUN_ID = _os.environ.get("INFERENCE_RUN_ID", "b0ca6d39e884422fa6fdb3471a2c1349")
 
 
 @app.post("/api/v1/predict/{deployment_name}")
@@ -499,13 +572,18 @@ def predict(
     if not exp or not exp.run_id:
         raise HTTPException(status_code=404, detail="Experiment run not found")
 
-    # Reject deployments linked to an incompatible model run
-    if exp.run_id != INFERENCE_RUN_ID:
+    if not serving.try_transaction_lock(db, shared=True):
+        raise HTTPException(status_code=503, detail="Model activation in progress")
+    pool = serving.state(db)
+    if not pool or pool.phase not in serving.AVAILABLE:
+        raise HTTPException(status_code=503, detail="Serving pool is unavailable during activation or rollback")
+    active_run = pool.active_run
+    if exp.run_id != active_run:
         raise HTTPException(
             status_code=400,
             detail=(
                 f"Deployment '{deployment_name}' requires model run '{exp.run_id}', "
-                f"but inference replicas are serving '{INFERENCE_RUN_ID}'. "
+                f"but inference replicas are serving '{active_run}'. "
                 f"Routing to mismatched model run is rejected."
             ),
         )
@@ -549,11 +627,14 @@ def predict(
         raise HTTPException(status_code=502, detail=f"Gateway request failed: {exc}")
 
     # Separate routing metadata from model output, preserving all replica response attributes
+    if gw_body.get("model_run_id") != active_run:
+        raise HTTPException(status_code=502, detail="Inference replica returned an unexpected model identity")
     gateway_meta = gw_body.pop("gateway_meta", None)
 
     return {
         "prediction": gw_body.get("prediction"),
         "deployment": deployment_name,
+        "model_run_id": active_run,
         "replica_id": gw_body.get("replica_id"),
         "request_id": gw_body.get("request_id"),
         "latency_ms": gw_body.get("latency_ms"),
@@ -566,7 +647,7 @@ def predict(
 import json
 import urllib.request
 from pydantic import BaseModel
-from inference_telemetry import telemetry_aggregator
+from inference_telemetry import TITANIC_SAMPLE_RUN, telemetry_aggregator
 
 class TestTrafficRequest(BaseModel):
     count: int = 5
@@ -613,12 +694,20 @@ def get_inference_telemetry(
 @app.post("/api/v1/inference-monitoring/test-traffic")
 def trigger_test_traffic(
     req: TestTrafficRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
     Sends actual test prediction requests through selected routing strategy,
     allowing live verification of request routing across replicas.
     """
+    if not serving.try_transaction_lock(db, shared=True):
+        raise HTTPException(status_code=503, detail="Model activation in progress")
+    pool = serving.state(db)
+    if not pool or pool.phase not in serving.AVAILABLE:
+        raise HTTPException(status_code=503, detail="Serving pool is unavailable during activation or rollback")
+    if pool.active_run != TITANIC_SAMPLE_RUN:
+        raise HTTPException(status_code=422, detail="Dashboard sample traffic requires the Titanic model. Use Predict for this model.")
     results = telemetry_aggregator.send_test_traffic(
         count=req.count,
         strategy_override=req.strategy,
@@ -731,7 +820,8 @@ def start_dashboard_locust_run(
         raise HTTPException(status_code=403, detail="Not authorized to access this deployment")
     model_record = db.query(RegisteredModel).filter(RegisteredModel.id == dep.model_id).first()
     exp = db.query(Experiment).filter(Experiment.id == model_record.experiment_id).first() if model_record else None
-    if not exp or exp.run_id != INFERENCE_RUN_ID:
+    pool = serving.state(db)
+    if not pool or pool.phase not in serving.AVAILABLE or not exp or exp.run_id != pool.active_run:
         raise HTTPException(status_code=400, detail="Deployment model run does not match the inference replicas")
 
     with _locust_state_lock:
@@ -805,17 +895,15 @@ def get_locust_deployments(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    deployments = db.query(Deployment).filter(
-        Deployment.status == "active",
-        ((Deployment.user_id == current_user.id) | (Deployment.user_id.is_(None))),
-    ).all()
-    available = []
-    for dep in deployments:
-        model_record = db.query(RegisteredModel).filter(RegisteredModel.id == dep.model_id).first()
-        exp = db.query(Experiment).filter(Experiment.id == model_record.experiment_id).first() if model_record else None
-        if exp and exp.run_id == INFERENCE_RUN_ID:
-            available.append({"name": dep.name})
-    return available
+    pool = serving.state(db)
+    if not pool or pool.phase not in serving.AVAILABLE:
+        return []
+    deployments = (db.query(Deployment.name)
+                   .join(RegisteredModel, Deployment.model_id == RegisteredModel.id)
+                   .join(Experiment, RegisteredModel.experiment_id == Experiment.id)
+                   .filter(Deployment.status == "active", Experiment.run_id == pool.active_run,
+                           (Deployment.user_id == current_user.id) | Deployment.user_id.is_(None)))
+    return [{"name": row.name} for row in deployments.all()]
 
 
 @app.get("/api/v1/inference-monitoring/locust/status")

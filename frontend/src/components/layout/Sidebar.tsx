@@ -88,6 +88,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { to: '/training', icon: Activity, label: 'Training' },
     { to: '/registry', icon: Box, label: 'Model Registry' },
     { to: '/predict', icon: Rocket, label: 'Predictions' },
+    { to: '/experimental-results', icon: Activity, label: 'Experimental Results' },
     { to: '/inference-monitoring', icon: GitFork, label: 'Adaptive Load Balancing' },
   ];
 
